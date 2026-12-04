@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)">
+<meta name="description" content="免費的中英文即時講座字幕：持續辨識到你按停止，英文自動翻成繁體中文，可存成 txt。">
+<title>講稿即時字幕</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+/*
+  VOICE  安靜、好讀、像演講廳的字幕機：上課時不搶戲，三小時看下來眼睛不累。
+  IDEA   舞台側邊的字幕螢幕＋一顆紅色錄音燈。
+  COLOUR 深色為主（省 OLED 電、教室較暗），淺色跟隨系統；紅＝錄音，金＝重點，藍＝操作。
+  TYPE   系統中文字體（蘋方／微軟正黑體），不載入外部字型以便離線。
+  LAYOUT 上：標題列與狀態；中：字幕卷軸；下：大顆錄音鍵與工具列。
+*/
+:root{
+  color-scheme: light dark;
+  --bg:#121316; --surface:#1b1d21; --surface2:#24272c; --line:#2f3238;
+  --ink:#f3f1ea; --dim:#a3a7ae; --faint:#6f747c;
+  --rec:#ff5a4f; --rec-ink:#fff; --accent:#7cc0ff; --star:#ffc94d; --warn:#ffb020; --ok:#4cd6a0;
+  --live:#d9d6cc;
+  --fs:20px;
+  --radius:14px;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  --safe-l:env(safe-area-inset-left,0px); --safe-r:env(safe-area-inset-right,0px);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei","Heiti TC",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme=dark]){
+    --bg:#f7f6f2; --surface:#ffffff; --surface2:#efede7; --line:#dedbd2;
+    --ink:#1c1c1e; --dim:#5f636a; --faint:#8a8e95; --live:#3a3a3c;
+    --accent:#0a6cd6; --star:#c78400; --rec:#e5372b; --warn:#b26a00; --ok:#138a5e;
+  }
+}
+:root[data-theme=light]{
+  color-scheme:light;
+  --bg:#f7f6f2; --surface:#ffffff; --surface2:#efede7; --line:#dedbd2;
+  --ink:#1c1c1e; --dim:#5f636a; --faint:#8a8e95; --live:#3a3a3c;
+  --accent:#0a6cd6; --star:#c78400; --rec:#e5372b; --warn:#b26a00; --ok:#138a5e;
+}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.55;overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.fill{fill:currentColor;stroke:none}
+.app{display:flex;flex-direction:column;height:100%;height:100dvh}
+
+/* ── 標題列 ── */
+header.top{display:flex;align-items:center;gap:8px;padding:calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l));border-bottom:1px solid var(--line);background:var(--bg);flex:none}
+.title-wrap{flex:1;display:flex;flex-direction:column;gap:2px}
+#title{background:none;border:0;padding:2px 0;font-size:17px;font-weight:650;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#titleInput{display:none;font-size:17px;font-weight:650;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:2px 8px;width:100%}
+.statusline{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:1px 8px;border-radius:99px;background:var(--surface2);font-size:12.5px;color:var(--dim)}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.pill[data-s=listening] .dot{background:var(--rec);animation:pulse 1.6s ease-in-out infinite}
+.pill[data-s=listening]{color:var(--ink)}
+.pill[data-s=restarting] .dot,.pill[data-s=starting] .dot,.pill[data-s=loading] .dot{background:var(--warn)}
+.pill[data-s=offline] .dot,.pill[data-s=error] .dot,.pill[data-s=need-tap] .dot{background:var(--warn);animation:pulse .8s ease-in-out infinite}
+.pill[data-s=heard] .dot{background:var(--ok)}
+#timer{font-variant-numeric:tabular-nums}
+@keyframes pulse{50%{opacity:.25}}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;border:0;background:none;color:var(--ink)}
+.iconbtn:active{background:var(--surface2)}
+
+/* ── 字幕區 ── */
+main#scroller{flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px calc(16px + var(--safe-r)) 24px calc(16px + var(--safe-l));scroll-behavior:auto}
+#list{max-width:860px;margin:0 auto}
+.item{position:relative;padding:10px 0 12px;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.item .meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.item .meta .tag{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:11px;letter-spacing:.02em}
+.item .star{margin-left:auto;border:0;background:none;color:var(--faint);width:36px;height:30px;display:grid;place-items:center;border-radius:8px}
+.item .star .ic{width:20px;height:20px}
+.item.starred .star{color:var(--star)}
+.item.starred{box-shadow:inset 3px 0 0 var(--star);padding-left:12px}
+.item .zh{font-size:var(--fs);line-height:1.62;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.item .src{font-size:calc(var(--fs) * .72);line-height:1.5;margin:4px 0 0;color:var(--dim);overflow-wrap:anywhere}
+.hide-src .item .src{display:none}
+.item.pending .zh{color:var(--dim)}
+.item .retry{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:2px 10px;font-size:13px;color:var(--warn);margin-top:4px}
+.item.note .zh{font-size:calc(var(--fs) * .85);color:var(--accent)}
+.item.system{border-bottom:0;padding:6px 0;text-align:center}
+.item.system .zh{font-size:13px;color:var(--faint)}
+.item.system .meta{display:none}
+#live{max-width:860px;margin:0 auto;min-height:2.2em;padding:12px 0 4px;font-size:var(--fs);line-height:1.62;color:var(--live)}
+#live .buf{color:var(--ink);opacity:.92}
+#live .int{color:var(--dim)}
+#live .prev{display:block;color:var(--dim);font-size:calc(var(--fs) * .8);margin-top:4px}
+#live .prev::before{content:"即時翻譯 · ";color:var(--faint)}
+#live:empty::before{content:attr(data-hint);color:var(--faint);font-size:15px}
+
+.empty{max-width:560px;margin:8vh auto 0;text-align:center;color:var(--dim)}
+.empty h2{font-size:22px;color:var(--ink);margin:0 0 6px;font-weight:650;text-wrap:balance}
+.empty p{margin:0 auto 14px;max-width:34em}
+.empty .ill{width:min(260px,70vw);height:auto;display:block;margin:0 auto 14px}
+.banner{max-width:860px;margin:0 auto 10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font-size:14px;color:var(--dim)}
+.banner b{color:var(--ink)}
+.banner.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.banner .grow{flex:1 1 220px}
+#jump{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(98px + var(--safe-b));display:none;align-items:center;gap:6px;padding:8px 14px;border-radius:99px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:0 6px 24px rgb(0 0 0 / .25);font-size:14px;z-index:5}
+#jump.show{display:inline-flex}
+#jump .ic{width:18px;height:18px}
+
+/* ── 底部控制列 ── */
+footer.bar{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,124px)) auto repeat(2,minmax(0,124px));justify-content:center;align-items:center;gap:4px;padding:8px calc(10px + var(--safe-r)) calc(10px + var(--safe-b)) calc(10px + var(--safe-l));border-top:1px solid var(--line);background:var(--bg)}
+.tool,#recBtn{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tool{display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;color:var(--dim);font-size:11.5px;padding:6px 2px;border-radius:12px;min-height:52px;justify-content:center}
+.tool:active{background:var(--surface2)}
+.tool .big{font-size:17px;font-weight:700;color:var(--ink);line-height:24px;height:24px}
+#recBtn{width:74px;height:74px;border-radius:50%;border:0;background:var(--rec);color:var(--rec-ink);display:grid;place-items:center;box-shadow:0 0 0 6px color-mix(in srgb,var(--rec) 18%,transparent);transition:transform .15s}
+#recBtn:active{transform:scale(.95)}
+#recBtn .ic{width:32px;height:32px}
+#recBtn .i-stop{display:none}
+.recording #recBtn{animation:ring 2s ease-out infinite}
+.recording #recBtn .i-mic{display:none}
+.recording #recBtn .i-stop{display:block}
+#recBtn[disabled]{opacity:.5}
+@keyframes ring{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--rec) 45%,transparent)}100%{box-shadow:0 0 0 18px transparent}}
+
+/* ── 對話框 ── */
+dialog{border:0;padding:0;background:var(--surface);color:var(--ink);width:min(640px,100vw);max-width:100vw;max-height:min(88dvh,900px);border-radius:18px 18px 0 0;margin:auto auto 0;box-shadow:0 -8px 40px rgb(0 0 0 / .35)}
+@media (min-width:700px){dialog{border-radius:18px;margin:auto}}
+dialog::backdrop{background:rgb(0 0 0 / .45)}
+.sheet{display:flex;flex-direction:column;max-height:min(88dvh,900px)}
+.sheet-h{display:flex;align-items:center;gap:8px;padding:12px 12px 8px 18px;border-bottom:1px solid var(--line)}
+.sheet-h h3{margin:0;font-size:18px;flex:1}
+.sheet-b{overflow-y:auto;padding:8px 18px calc(18px + var(--safe-b));-webkit-overflow-scrolling:touch}
+.sec{padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0}
+.sec h4{margin:4px 0 8px;font-size:13px;color:var(--dim);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;min-height:44px;flex-wrap:wrap}
+.row>label:first-child,.row>.lbl{flex:1 1 160px}
+.hint{font-size:13px;color:var(--dim);margin:4px 0 0}
+.hint.warn{color:var(--warn)}
+.hint.ok{color:var(--ok)}
+select,input[type=text],input[type=search],textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 10px;max-width:100%}
+select{min-height:44px;flex:1 1 240px;width:100%}
+@media (min-width:700px){select{flex:0 1 330px}}
+textarea{width:100%;min-height:96px;resize:vertical;line-height:1.5}
+input[type=range]{flex:1 1 160px;accent-color:var(--accent)}
+.seg{display:inline-flex;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:3px;gap:3px;flex-wrap:wrap}
+.seg label{display:inline-flex}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{padding:7px 12px;border-radius:8px;font-size:14px;color:var(--dim);min-height:36px;display:inline-flex;align-items:center}
+.seg input:checked+span{background:var(--surface2);color:var(--ink);font-weight:600}
+.seg input:focus-visible+span{outline:2px solid var(--accent)}
+.switch{position:relative;width:52px;height:32px;flex:none}
+.switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.switch span{position:absolute;inset:0;border-radius:99px;background:var(--surface2);border:1px solid var(--line);transition:background .2s;pointer-events:none}
+.switch span::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgb(0 0 0 / .3);transition:transform .2s}
+.switch input:checked+span{background:var(--accent)}
+.switch input:checked+span::after{transform:translateX(20px)}
+.switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);color:var(--ink);font-size:15px;font-weight:550}
+.btn .ic{width:20px;height:20px}
+.btn.primary{background:var(--accent);border-color:transparent;color:#fff}
+:root:not([data-theme=light]) .btn.primary{color:#04121f}
+@media (prefers-color-scheme: light){:root:not([data-theme=dark]) .btn.primary{color:#fff}}
+.btn.danger{color:var(--rec)}
+.btn.small{min-height:36px;padding:4px 12px;font-size:14px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}
+.preview{width:100%;min-height:160px;max-height:34dvh;font-size:13.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang TC","Microsoft JhengHei",monospace;white-space:pre-wrap}
+.progress{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden;margin-top:8px}
+.progress>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.hist .h-main{flex:1 1 220px}
+.hist .h-act{display:flex;gap:8px;flex:none}
+.hist .h-title{font-weight:600}
+.hist .h-sub{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+.hist .cur{color:var(--accent);font-size:12px;margin-left:6px}
+.steps{margin:6px 0 0;padding-left:1.3em}
+.steps li{margin:4px 0}
+kbd,.k{font-family:inherit;font-size:.92em;padding:0 5px;border:1px solid var(--line);border-radius:5px;background:var(--bg);white-space:nowrap}
+.diag{font-size:12px;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;max-height:200px;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace}
+
+/* ── Toast ── */
+#toast{position:fixed;left:50%;top:calc(76px + var(--safe-t));transform:translate(-50%,-12px);opacity:0;pointer-events:none;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:min(92vw,520px);text-align:center;transition:opacity .2s,transform .2s;z-index:50}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ── 黑幕省電 ── */
+#blackout{position:fixed;inset:0;background:#000;color:#5b5b5b;z-index:60;display:none;flex-direction:column;justify-content:flex-end;padding:24px calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));user-select:none;-webkit-user-select:none}
+#blackout.show{display:flex}
+#blackout .bo-last{font-size:17px;line-height:1.6;color:#6d6d6d;max-height:40vh;overflow:hidden}
+#blackout .bo-st{font-size:13px;margin-top:10px;color:#4a4a4a;font-variant-numeric:tabular-nums}
+#blackout .bo-st b{color:#7a2a26;font-weight:600}
+
+/* ── 點一下繼續（iOS） ── */
+#tapOverlay{position:fixed;inset:0;z-index:70;display:none;place-items:center;background:rgb(0 0 0 / .6);backdrop-filter:blur(2px)}
+#tapOverlay.show{display:grid}
+#tapOverlay button{border:0;border-radius:20px;padding:22px 26px;background:var(--rec);color:#fff;font-size:19px;font-weight:700;max-width:86vw;box-shadow:0 10px 40px rgb(0 0 0 / .5)}
+#tapOverlay small{display:block;font-size:14px;font-weight:500;opacity:.9;margin-top:6px}
+
+@media (max-width:380px){.tool span.lbl{font-size:10.5px}#recBtn{width:66px;height:66px}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.6l-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 8 12 3.5 16.5 8"/><path d="M5 12.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5V8h3.5"/><path d="M12 8v4.3l3 1.8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1"/><circle cx="15" cy="6.5" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.8A7.8 7.8 0 0 1 9.2 4.5a7.8 7.8 0 1 0 10.3 10.3z"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="M13 7l4 4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8v.4M12 16.8h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.8 2.7 5.9 6.5 6.5-3.8.6-5.9 2.7-6.5 6.5-.6-3.8-2.7-5.9-6.5-6.5 3.8-.6 5.9-2.7 6.5-6.5z"/><path d="M18.5 16v4M16.5 18h4"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <header class="top">
+    <div class="title-wrap">
+      <button id="title" type="button" title="點一下改名">新講稿</button>
+      <input id="titleInput" type="text" maxlength="80" aria-label="講稿名稱">
+      <div class="statusline">
+        <span class="pill" id="pill" data-s="idle"><span class="dot"></span><span id="pillText">待命</span></span>
+        <span id="timer">00:00:00</span>
+        <span id="meta"></span>
+      </div>
+    </div>
+    <button class="iconbtn" id="blackBtn" type="button" title="黑幕省電模式" aria-label="黑幕省電模式"><svg class="ic"><use href="#i-moon"/></svg></button>
+    <button class="iconbtn" id="helpBtn" type="button" title="使用說明" aria-label="使用說明"><svg class="ic"><use href="#i-help"/></svg></button>
+    <button class="iconbtn" id="setBtn" type="button" title="設定" aria-label="設定"><svg class="ic"><use href="#i-sliders"/></svg></button>
+  </header>
+
+  <main id="scroller">
+    <div id="banners"></div>
+    <div id="empty" class="empty">
+      <svg class="ill" viewBox="0 0 260 150" aria-hidden="true">
+        <rect x="18" y="16" width="224" height="112" rx="16" fill="var(--surface)" stroke="var(--line)"/>
+        <rect x="40" y="44" width="150" height="10" rx="5" fill="var(--ink)" opacity=".85"/>
+        <rect x="40" y="64" width="118" height="8" rx="4" fill="var(--dim)" opacity=".6"/>
+        <rect x="40" y="88" width="168" height="10" rx="5" fill="var(--ink)" opacity=".85"/>
+        <rect x="40" y="106" width="90" height="8" rx="4" fill="var(--dim)" opacity=".6"/>
+        <circle cx="214" cy="40" r="9" fill="var(--rec)"/>
+        <circle cx="214" cy="40" r="15" fill="none" stroke="var(--rec)" opacity=".35"/>
+      </svg>
+      <h2>按下紅色按鈕開始聽講</h2>
+      <p>中文直接顯示，英文自動翻成繁體中文。講者停下來喝水也不會停，直到你按停止。結束後可以複製、下載 txt，或一鍵複製給 AI。</p>
+      <p id="emptyEnv" class="hint"></p>
+    </div>
+    <div id="list" aria-live="off"></div>
+    <div id="live" data-hint=""></div>
+  </main>
+  <button id="jump" type="button"><svg class="ic"><use href="#i-down"/></svg>回到最新</button>
+
+  <footer class="bar">
+    <button class="tool" id="histBtn" type="button"><svg class="ic"><use href="#i-history"/></svg><span class="lbl">歷史</span></button>
+    <button class="tool" id="langBtn" type="button" title="切換講者語言"><span class="big" id="langBig">中</span><span class="lbl" id="langLbl">講者語言</span></button>
+    <button id="recBtn" type="button" aria-label="開始錄音"><svg class="ic i-mic"><use href="#i-mic"/></svg><svg class="ic fill i-stop"><use href="#i-stop"/></svg></button>
+    <button class="tool" id="markBtn" type="button" title="把最新一段標成重點；長按加筆記"><svg class="ic"><use href="#i-star"/></svg><span class="lbl">重點/筆記</span></button>
+    <button class="tool" id="exportBtn" type="button"><svg class="ic"><use href="#i-export"/></svg><span class="lbl">匯出/複製</span></button>
+  </footer>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="blackout" aria-hidden="true"><div class="bo-last" id="boLast"></div><div class="bo-st" id="boSt"></div><div class="bo-st">點兩下離開黑幕</div></div>
+<div id="tapOverlay"><button id="tapBtn" type="button">點一下繼續錄音<small>iPhone/iPad 暫時需要你點一下才能重新開麥克風</small></button></div>
+
+<!-- 匯出 -->
+<dialog id="dlgExport" aria-labelledby="dlgExportH">
+  <div class="sheet">
+    <div class="sheet-h"><h3 id="dlgExportH">匯出 / 複製</h3><button class="iconbtn" data-close type="button" aria-label="關閉"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <div class="sec">
+        <div class="row"><span class="lbl">內容</span>
+          <div class="seg" role="radiogroup" aria-label="匯出內容">
+            <label><input type="radio" name="fmt" value="zh"><span>中文稿</span></label>
+            <label><input type="radio" name="fmt" value="both"><span>中英對照</span></label>
+            <label><input type="radio" name="fmt" value="src"><span>原文</span></label>
+          </div>
+        </div>
+        <div class="row"><label for="exTs">加上時間</label><span class="switch"><input type="checkbox" id="exTs"><span></span></span></div>
+        <div class="row"><label for="exStar">只要 ★ 重點和筆記</label><span class="switch"><input type="checkbox" id="exStar"><span></span></span></div>
+        <p class="hint" id="exStats"></p>
+        <textarea class="preview" id="exPreview" readonly aria-label="預覽"></textarea>
+        <div class="btns">
+          <button class="btn primary" id="exAI" type="button"><svg class="ic"><use href="#i-spark"/></svg>複製給 AI</button>
+          <button class="btn" id="exCopy" type="button"><svg class="ic"><use href="#i-copy"/></svg>複製全文</button>
+          <button class="btn" id="exDownload" type="button"><svg class="ic"><use href="#i-download"/></svg>下載 .txt</button>
+          <button class="btn" id="exShare" type="button"><svg class="ic"><use href="#i-export"/></svg>分享…</button>
+        </div>
+        <p class="hint">「複製給 AI」會在逐字稿前面加上你在設定裡寫的提示詞，貼到 Claude／ChatGPT 後再補上老師的問題就好。</p>
+        <div class="row" id="exRetryRow" hidden><span class="lbl hint warn" id="exRetryText"></span><button class="btn small" id="exRetry" type="button">重試翻譯</button></div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 歷史 -->
+<dialog id="dlgHist" aria-labelledby="dlgHistH">
+  <div class="sheet">
+    <div class="sheet-h"><h3 id="dlgHistH">歷史講稿</h3><button class="btn small" id="newBtn" type="button"><svg class="ic"><use href="#i-plus"/></svg>新講稿</button><button class="iconbtn" data-close type="button" aria-label="關閉"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <p class="hint">講稿只存在這台裝置的瀏覽器裡（不會上傳）。iPhone 的 Safari 可能清掉超過 7 天沒開的網站資料，重要的記得匯出。</p>
+      <ul class="hist" id="histList"></ul>
+      <p class="hint" id="storageInfo"></p>
+    </div>
+  </div>
+</dialog>
+
+<!-- 筆記 -->
+<dialog id="dlgNote" aria-labelledby="dlgNoteH">
+  <div class="sheet">
+    <div class="sheet-h"><h3 id="dlgNoteH">加一段筆記</h3><button class="iconbtn" data-close type="button" aria-label="關閉"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <textarea id="noteText" placeholder="例如：這段期末會考／老師推薦的書…" aria-label="筆記內容"></textarea>
+      <div class="btns"><button class="btn primary" id="noteSave" type="button">加入講稿</button><button class="btn" id="noteStar" type="button"><svg class="ic"><use href="#i-star"/></svg>只標記最新一段</button></div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 設定 -->
+<dialog id="dlgSet" aria-labelledby="dlgSetH">
+  <div class="sheet">
+    <div class="sheet-h"><h3 id="dlgSetH">設定</h3><button class="iconbtn" data-close type="button" aria-label="關閉"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <div class="sec">
+        <h4>語音辨識</h4>
+        <div class="row"><label for="sEngine">辨識引擎</label>
+          <select id="sEngine">
+            <option value="webspeech">瀏覽器內建辨識（建議）</option>
+            <option value="whisper">Whisper 離線辨識（實驗性，筆電用）</option>
+          </select>
+        </div>
+        <p class="hint" id="engineHint"></p>
+        <div class="row" id="rowLang"><label for="sLang">講者語言</label>
+          <select id="sLang">
+            <option value="zh-TW">中文（台灣）</option>
+            <option value="en-US">English（美式）</option>
+            <option value="en-GB">English（英式）</option>
+          </select>
+        </div>
+        <div id="localBox">
+          <div class="row"><label for="sLocal">裝置端離線辨識（Chrome）</label><span class="switch"><input type="checkbox" id="sLocal"><span></span></span></div>
+          <p class="hint" id="localHint"></p>
+          <button class="btn small" id="localInstall" type="button" hidden>下載這個語言的離線語音包</button>
+        </div>
+        <div id="whisperBox" hidden>
+          <div class="row"><label for="sWLang">Whisper 語言</label>
+            <select id="sWLang">
+              <option value="auto">自動偵測（每段判斷中／英）</option>
+              <option value="zh">中文（夾雜英文也可以）</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <div class="row"><label for="sWModel">模型</label>
+            <select id="sWModel">
+              <option value="base">Base：最快，約 200 MB</option>
+              <option value="small">Small：較準，約 400–600 MB</option>
+              <option value="turbo">Large v3 Turbo：最準，約 1.6 GB（需獨立顯卡）</option>
+            </select>
+          </div>
+          <div class="row"><label for="sNS">降噪</label><span class="switch"><input type="checkbox" id="sNS"><span></span></span></div>
+          <label class="hint" for="sGloss">專有名詞提示（逗號分隔，可提高專業名詞準確度）</label>
+          <textarea id="sGloss" placeholder="例如：機器學習, Transformer, 資訊安全, Diffie-Hellman"></textarea>
+          <div class="btns"><button class="btn" id="wLoad" type="button">先下載並載入模型</button></div>
+          <div class="progress" id="wProg" hidden><i></i></div>
+          <p class="hint" id="wHint"></p>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h4>翻譯（英文 → 繁體中文）</h4>
+        <div class="row"><label for="sTr">翻譯方式</label>
+          <select id="sTr">
+            <option value="google">Google 免費翻譯（需網路）</option>
+            <option value="chrome">Chrome 內建離線翻譯（筆電 Chrome）</option>
+            <option value="off">不翻譯</option>
+          </select>
+        </div>
+        <div class="row"><label for="sPreview">講到一半就先翻（即時預覽）</label><span class="switch"><input type="checkbox" id="sPreview"><span></span></span></div>
+        <p class="hint" id="trHint"></p>
+        <div class="btns"><button class="btn" id="trTest" type="button">測試翻譯</button><button class="btn" id="trPrep" type="button">準備離線翻譯</button></div>
+      </div>
+
+      <div class="sec">
+        <h4>顯示</h4>
+        <div class="row"><label for="sFont">字體大小</label><input type="range" id="sFont" min="14" max="36" step="1"><span id="sFontV" style="width:3em;text-align:right"></span></div>
+        <div class="row"><label for="sSrc">翻譯下面顯示英文原文</label><span class="switch"><input type="checkbox" id="sSrc"><span></span></span></div>
+        <div class="row"><label for="sScroll">自動捲到最新</label><span class="switch"><input type="checkbox" id="sScroll"><span></span></span></div>
+        <div class="row"><span class="lbl">主題</span>
+          <div class="seg" role="radiogroup" aria-label="主題">
+            <label><input type="radio" name="theme" value="auto"><span>跟隨系統</span></label>
+            <label><input type="radio" name="theme" value="dark"><span>深色</span></label>
+            <label><input type="radio" name="theme" value="light"><span>淺色</span></label>
+          </div>
+        </div>
+        <div class="row"><label for="sWake">錄音時螢幕保持常亮</label><span class="switch"><input type="checkbox" id="sWake"><span></span></span></div>
+        <p class="hint" id="wakeHint"></p>
+      </div>
+
+      <div class="sec">
+        <h4>「複製給 AI」的提示詞</h4>
+        <textarea id="sPrompt" style="min-height:150px"></textarea>
+        <div class="btns"><button class="btn small" id="promptReset" type="button">還原預設提示詞</button></div>
+      </div>
+
+      <div class="sec">
+        <h4>進階</h4>
+        <div class="row"><label for="sIOS">iPhone/iPad 辨識模式</label>
+          <select id="sIOS">
+            <option value="auto">自動（iOS 用短句模式，最穩）</option>
+            <option value="short">短句模式（每句重開，最穩）</option>
+            <option value="continuous">連續模式（實驗，可能卡住）</option>
+          </select>
+        </div>
+        <div class="btns">
+          <button class="btn small" id="diagCopy" type="button">複製診斷資訊</button>
+          <button class="btn small" id="updBtn" type="button">檢查更新</button>
+          <button class="btn small danger" id="wipeBtn" type="button">清除全部資料</button>
+        </div>
+        <div class="diag" id="diag"></div>
+        <p class="hint" id="verInfo"></p>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 說明 -->
+<dialog id="dlgHelp" aria-labelledby="dlgHelpH">
+  <div class="sheet">
+    <div class="sheet-h"><h3 id="dlgHelpH">使用說明</h3><button class="iconbtn" data-close type="button" aria-label="關閉"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-b">
+      <div class="sec" id="helpEnv"></div>
+      <div class="sec">
+        <h4>iPhone / iPad（用 Safari）</h4>
+        <ol class="steps">
+          <li>一定要用 <b>Safari</b> 開這個網址。LINE、IG 內建瀏覽器和 iOS 版 Chrome 都不能用語音辨識。</li>
+          <li>打開聽寫：<span class="k">設定</span> › <span class="k">一般</span> › <span class="k">鍵盤</span> › 打開「<b>啟用聽寫</b>」。</li>
+          <li>第一次按開始會問「語音辨識」和「麥克風」，都按允許。不想每次被問：網址列左邊 <span class="k">ㄚA</span>（或 <span class="k">⋯</span>）› <span class="k">網站設定</span> › 麥克風選「允許」。</li>
+          <li>錄音時不要切到別的 App、不要鎖螢幕（本頁會自動讓螢幕保持亮著）。不要開「低耗電模式」，它會強制 30 秒鎖螢幕。</li>
+          <li>要加到主畫面的話，加入時把「<b>以網頁 App 打開</b>」關掉；開成 App 模式時 iOS 不給語音辨識。</li>
+          <li>想省電可以按右上角月亮進黑幕模式，錄音照常進行。三小時建議接行動電源。</li>
+        </ol>
+      </div>
+      <div class="sec">
+        <h4>Predator 筆電（用 Chrome）</h4>
+        <ol class="steps">
+          <li>用 <b>Chrome</b> 開網址，允許麥克風。Edge 也可以，但中文辨識 Chrome 比較穩。</li>
+          <li>想完全離線：設定 › 翻譯選「Chrome 內建離線翻譯」，按「準備離線翻譯」下載語言包。</li>
+          <li>中文離線辨識：如果「裝置端離線辨識」顯示不支援中文，改用「Whisper 離線辨識」，第一次會下載模型（建議 Small 或 Turbo），之後斷網也能用。</li>
+          <li>收音：筆電內建麥克風離講者太遠時，用手機耳機麥克風或藍牙耳機靠近喇叭會準很多。</li>
+        </ol>
+      </div>
+      <div class="sec">
+        <h4>小技巧</h4>
+        <ul class="steps">
+          <li>講者換語言：按下方「中／EN」立刻切換，不會中斷錄音。</li>
+          <li>老師講到重點：按 ★（標記最新一段），長按 ★ 可以打一段筆記。匯出時可以只匯出重點。</li>
+          <li>每一段都會自動存在這台裝置；就算網頁不小心關掉，重開後在「歷史」找得到。</li>
+          <li>寫心得：匯出 › 「複製給 AI」，貼到 AI 對話框，後面再貼上老師的題目。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

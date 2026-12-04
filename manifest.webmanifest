@@ -1,0 +1,16 @@
+{
+  "name": "講稿即時字幕",
+  "short_name": "講稿字幕",
+  "description": "免費的中英文即時講座字幕，英文自動翻成繁體中文，可存成 txt。",
+  "lang": "zh-Hant-TW",
+  "start_url": "./",
+  "scope": "./",
+  "display": "browser",
+  "background_color": "#121316",
+  "theme_color": "#121316",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
